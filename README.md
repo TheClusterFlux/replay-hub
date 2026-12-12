@@ -10,7 +10,7 @@ Discord can play compatible videos inline when embeds are enabled. Managed repla
 
 ## Uploads on small servers
 
-The browser tries local encoding for files up to 64 MiB and lowers that limit on low-memory devices. Larger files and browser encoder failures go through an authenticated capacity check before the browser sends the video. The default server accepts up to 512 MiB, 1080p, 60 fps and 30 minutes. It keeps 512 MiB of scratch space in reserve, limits output to 720p, and runs one FFmpeg job with one encoding thread. Two slots cover uploads in progress, queued jobs and the active encode. The limits are configurable in `.env.example`.
+The browser tries local encoding for files up to 64 MiB and lowers that limit on low-memory devices. Larger files and browser encoder failures go through an authenticated capacity check before the browser sends the video. The default server accepts up to 512 MiB, 2560 × 1440 (or portrait equivalent), 60 fps and 30 minutes. It keeps 512 MiB of scratch space in reserve, limits output to 720p, and runs one FFmpeg job with one encoding thread. Two slots cover uploads in progress, queued jobs and the active encode. The limits are configurable in `.env.example`.
 
 The API records accepted jobs in MongoDB and stages originals under `upload-staging/` in the configured private write bucket. Run `python main.py` to start the API and recovery worker together. A replacement worker reclaims an interrupted job after its 90-second lease expires. Pre-upgrade jobs can recover if their local original survives. An interrupted browser transfer must be sent again.
 

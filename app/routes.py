@@ -12,7 +12,7 @@ from app.config import UPLOAD_FOLDER
 from app.storage import upload_file as upload_to_storage
 from app.storage import build_video_urls, video_storage_prefix
 from app.encoding_queue import slots, reserve, release, accept_source, check_queue
-from app.encoding_capacity import check_capacity, check_space, SERVER_LIMIT, MAX_CHUNK, MIB, RESERVE as DISK_RESERVE
+from app.encoding_capacity import check_capacity, check_space, check_video_limits, SERVER_LIMIT, MAX_CHUNK, MIB, RESERVE as DISK_RESERVE
 from app.upload_cleanup import mark_deleted, clean_session
 from app.url_import import download_url
 import errno
@@ -152,6 +152,10 @@ def http_error(error):
 @jwt_required
 def server_check():
     data = request.get_json(silent=True) or {}
+    # Older clients and browsers without a decoder can send just the file size.
+    # The server probes the actual file again when the upload is complete.
+    if isinstance(data, dict) and all(isinstance(data.get(k), (float, int)) for k in ("width", "height", "duration")):
+        check_video_limits(data["width"], data["height"], data["duration"])
     check_capacity(data.get("size") if isinstance(data, dict) else None, app.config["UPLOAD_FOLDER"])
     check_queue()
     return jsonify(available=True)

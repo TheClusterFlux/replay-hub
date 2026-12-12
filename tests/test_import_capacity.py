@@ -1,4 +1,5 @@
 """Exercise URL validation before a socket is opened and capacity estimates before upload."""
+import json
 import os
 import socket
 import tempfile
@@ -9,7 +10,7 @@ from unittest.mock import MagicMock, patch
 
 from werkzeug.exceptions import BadRequest, RequestEntityTooLarge, ServiceUnavailable
 
-from app.encoding_capacity import check_capacity, check_memory, check_space, MIB
+from app.encoding_capacity import check_capacity, check_memory, check_space, probe_source, MIB
 from app.url_import import open_origin, download_url
 
 
@@ -58,6 +59,25 @@ class ImportTests(unittest.TestCase):
             with self.assertRaises(RequestEntityTooLarge):
                 download_url("https://media.test/video", target, 4)
             self.assertEqual(target.read_bytes(), b"12")
+
+    @patch("app.encoding_capacity.subprocess.run")
+    def test_1440p_input_and_separate_limit_errors(self, probe):
+        def check(width, height, rate="60/1", duration=59.06):
+            probe.return_value.stdout = json.dumps({
+                "streams": [{"width": width, "height": height, "avg_frame_rate": rate}],
+                "format": {"duration": duration},
+            })
+            return probe_source("replay.mp4")
+
+        self.assertEqual(check(2560, 1440, "1770000000/29503747")["resolution"], "2560x1440")
+        self.assertEqual(check(1440, 2560)["resolution"], "1440x2560")
+        for width, height in [(2562, 1440), (1442, 2560), (3840, 2160)]:
+            with self.assertRaisesRegex(RequestEntityTooLarge, "1440p"):
+                check(width, height)
+        with self.assertRaisesRegex(RequestEntityTooLarge, "60 fps"):
+            check(1920, 1080, "120/1")
+        with patch("app.encoding_capacity.MAX_SECONDS", 1800), self.assertRaisesRegex(RequestEntityTooLarge, "30 minutes"):
+            check(1920, 1080, duration=1801)
 
     def test_disk_and_file_size_limits(self):
         with patch("app.encoding_capacity.shutil.disk_usage", return_value=SimpleNamespace(free=2*MIB)), \

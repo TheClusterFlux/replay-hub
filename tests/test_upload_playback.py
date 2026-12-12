@@ -36,6 +36,20 @@ class UploadPlaybackTests(unittest.TestCase):
         token = jwt.encode({"user_id": user}, app.config["JWT_SECRET_KEY"], algorithm="HS256")
         return self.client.post(path, data=data, headers={"Authorization": f"Bearer {token}"})
 
+    @patch("app.routes.check_queue")
+    def test_server_check_accepts_legacy_requests_and_rejects_oversized_video_early(self, queue):
+        token = jwt.encode({"user_id": "owner"}, app.config["JWT_SECRET_KEY"], algorithm="HS256")
+        headers = {"Authorization": f"Bearer {token}"}
+        details = {"size": 245023754}
+        self.assertEqual(self.client.post("/upload/server-check", json=details, headers=headers).status_code, 200)
+        details.update(width=2560, height=1440, duration=59.06)
+        self.assertEqual(self.client.post("/upload/server-check", json=details, headers=headers).status_code, 200)
+        details.update(width=3840, height=2160)
+        response = self.client.post("/upload/server-check", json=details, headers=headers)
+        self.assertEqual(response.status_code, 413)
+        self.assertIn("1440p", response.json["error"])
+        self.assertEqual(queue.call_count, 2)
+
     def test_chunk_retry_does_not_replace_or_double_count_bytes(self):
         form = {"fileId": "upload_1", "fileSize": "2", "totalChunks": "2",
                 "filename": "clip.mp4", "action": "init_chunked_upload"}

@@ -14,6 +14,8 @@ CLIENT_LIMIT = int(os.getenv("BROWSER_ENCODING_MAX_MIB", "64")) * MIB
 SERVER_LIMIT = int(os.getenv("SERVER_UPLOAD_MAX_MIB", "512")) * MIB
 RESERVE = int(os.getenv("ENCODING_DISK_RESERVE_MIB", "512")) * MIB
 MAX_SECONDS = int(os.getenv("ENCODING_MAX_MINUTES", "30")) * 60
+MAX_INPUT_LONG_EDGE = 2560
+MAX_INPUT_SHORT_EDGE = 1440
 MAX_HEIGHT = int(os.getenv("ENCODING_OUTPUT_HEIGHT", "720"))
 QUEUE_LIMIT = max(1, int(os.getenv("SERVER_UPLOAD_SLOTS", "2")))
 MAX_CHUNK = 8 * MIB
@@ -52,6 +54,16 @@ def check_memory():
         pass
 
 
+def check_video_limits(width, height, duration):
+    if max(width, height) > MAX_INPUT_LONG_EDGE or min(width, height) > MAX_INPUT_SHORT_EDGE:
+        raise RequestEntityTooLarge(
+            f"This video is {width} × {height}. Resize it to fit within "
+            f"{MAX_INPUT_LONG_EDGE} × {MAX_INPUT_SHORT_EDGE} (1440p) in either orientation."
+        )
+    if duration > MAX_SECONDS:
+        raise RequestEntityTooLarge(f"Trim this video to {MAX_SECONDS // 60} minutes or less.")
+
+
 def probe_source(path):
     cmd = ["ffprobe", "-v", "error", *INPUT_OPTIONS, "-select_streams", "v:0",
            "-show_entries", "format=duration:stream=width,height,avg_frame_rate", "-of", "json", str(path)]
@@ -66,8 +78,9 @@ def probe_source(path):
             raise ValueError()
     except (OSError, subprocess.SubprocessError, KeyError, IndexError, ValueError, ZeroDivisionError) as exc:
         raise BadRequest("The server could not read this video. Export it as an MP4 or WebM and try again.") from exc
-    if duration > MAX_SECONDS or max(width, height) > 1920 or min(width, height) > 1080 or rate > 60.1:
-        raise RequestEntityTooLarge(f"Server encoding supports up to 1080p, 60 fps and {MAX_SECONDS // 60} minutes. Trim or downscale this video.")
+    check_video_limits(width, height, duration)
+    if rate > 60.1:
+        raise RequestEntityTooLarge(f"This video runs at {rate:.1f} fps. Export it at 60 fps or less.")
     return {"duration": duration, "resolution": f"{width}x{height}", "file_path": str(path)}
 
 
