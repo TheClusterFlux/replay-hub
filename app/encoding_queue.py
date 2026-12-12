@@ -125,13 +125,52 @@ def recover_receiving():
             slots.update_one({"token": ticket["token"], "state": "receiving"}, {"$set": {"state": "pending"}})
 
 
+class EncodingProgress:
+    """Publish work completed across all video passes, never an estimated ETA."""
+
+    def __init__(self, claim, duration):
+        self.claim = claim
+        self.duration = duration if isinstance(duration, (float, int)) else 0
+        self.current = {}
+
+    def publish(self, progress):
+        if progress == self.current:
+            return
+        self.current = progress
+        try:
+            slots.update_one(self.claim, {"$set": {"progress": progress}})
+        except Exception:
+            # Progress is best effort. A missed update must not ruin the encode.
+            log.warning("Could not save encoding progress", exc_info=True)
+
+    def stage(self, label, step=0, total=0):
+        progress = {"stage": label}
+        # The encoder's last two steps create the poster and copy the original.
+        passes = total - 2
+        if 1 <= step <= passes:
+            progress.update(version=step, versions=passes)
+            if self.duration > 0:
+                progress["percent"] = 100 * (step - 1) // passes
+        self.publish(progress)
+
+    def timestamp(self, seconds):
+        if "percent" not in self.current:
+            return
+        step, total = self.current["version"], self.current["versions"]
+        completed = step - 1 + min(1, seconds / self.duration)
+        percent = min(99, int(100 * completed / total))
+        if percent > self.current["percent"]:
+            self.publish({**self.current, "percent": percent})
+
+
 def process_next(owner):
     if not acquire_worker(owner):
         return False
     recover_receiving()
     ticket = slots.find_one_and_update(
         {"state": {"$in": ["pending", "processing"]}},
-        {"$set": {"state": "processing", "worker": owner}, "$inc": {"attempts": 1}},
+        {"$set": {"state": "processing", "worker": owner}, "$inc": {"attempts": 1},
+         "$unset": {"progress": ""}},
         sort=[("updated", 1)], return_document=ReturnDocument.AFTER)
     if not ticket:
         return False
@@ -155,11 +194,13 @@ def process_next(owner):
     keeper = threading.Thread(target=heartbeat, daemon=True)
     keeper.start()
     try:
-        doc = collection.find_one(video, {"encoding_status": 1})
+        doc = collection.find_one(video, {"encoding_status": 1, "duration": 1})
         if doc and doc["encoding_status"] in ("pending", "processing"):
             if ticket["attempts"] > 3:
                 raise ServiceUnavailable("The server repeatedly stopped while encoding. Trim or downscale this clip.")
             collection.update_one(video, {"$set": {"encoding_status": "processing"}})
+            progress = EncodingProgress(claim, doc.get("duration"))
+            progress.stage("Preparing video")
             check_memory()
             check_space(UPLOAD_FOLDER, ticket["scratch"])
             with tempfile.TemporaryDirectory(prefix="encode-" + token + "-", dir=UPLOAD_FOLDER) as work:
@@ -167,9 +208,10 @@ def process_next(owner):
                 output = os.path.join(work, "hls")
                 if not download_object(ticket["key"], source):
                     raise ServiceUnavailable("The stored source could not be read. Please retry the upload.")
-                encode_to_hls(source, output)
+                encode_to_hls(source, output, on_progress=progress.stage, on_time=progress.timestamp)
                 if lost.is_set() or not slots.find_one(claim) or not collection.find_one(video, {"_id": 1}):
                     return True
+                progress.stage("Saving replay")
                 if not upload_directory(output, video_storage_prefix(video_id)):
                     raise ServiceUnavailable("The server could not store the encoded video. Please retry.")
                 if not lost.is_set() and slots.find_one(claim):
@@ -228,6 +270,11 @@ def get_encoding_status(video_id):
     if not doc:
         return {"found": False}
     result = format_video_document(doc)
+    progress = None
+    if result["encoding_status"] == "processing" and doc.get("encoding_ticket"):
+        active = slots.find_one({"token": doc["encoding_ticket"], "state": "processing"}, {"progress": 1})
+        progress = active.get("progress") if active else None
     return {"found": True, "video_id": result["id"], "encoding_status": result["encoding_status"],
+            "encoding_progress": progress,
             "encoding_error": doc.get("encoding_error"), "hls_manifest_url": result["hls_manifest_url"],
             "download_mp4_url": result["download_mp4_url"]}

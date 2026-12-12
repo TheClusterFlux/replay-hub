@@ -5,6 +5,8 @@ import json
 import shutil
 import logging
 import subprocess
+import tempfile
+import threading
 from typing import Callable, Dict, Optional
 
 from app.encoding_capacity import INPUT_OPTIONS, MAX_HEIGHT
@@ -32,9 +34,31 @@ def check_ffmpeg_available() -> bool:
         return False
 
 
-def _run_ffmpeg(cmd: list, timeout: int = 7200) -> None:
+def _run_ffmpeg(cmd: list, timeout: int = 7200, on_time=None) -> None:
     logger.info("ffmpeg: %s", " ".join(cmd))
     cmd[1:1] = ["-nostdin", "-v", "error"]
+    if on_time is not None:
+        # FFmpeg reports timestamps for the output, independent of the input
+        # frame rate. Keep diagnostics off the progress pipe so it cannot jam.
+        cmd[1:1] = ["-progress", "pipe:1", "-stats_period", "5"]
+        with tempfile.TemporaryFile() as errors, subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=errors, text=True
+        ) as process:
+            watchdog = threading.Timer(timeout, process.kill)
+            watchdog.start()
+            try:
+                for line in process.stdout:
+                    key, _, value = line.strip().partition("=")
+                    if key == "out_time_us" and value.isdecimal():
+                        on_time(int(value) / 1_000_000)
+                if process.wait():
+                    errors.seek(0)
+                    raise RuntimeError(errors.read(8192).decode(errors="replace") or "ffmpeg failed")
+            finally:
+                watchdog.cancel()
+                if process.poll() is None:
+                    process.kill()
+        return
     result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     if result.returncode != 0:
         raise RuntimeError(result.stderr or "ffmpeg failed")
@@ -76,6 +100,7 @@ def encode_to_hls(
     input_path: str,
     output_dir: str,
     on_progress: Optional[Callable[[str, int, int], None]] = None,
+    on_time: Optional[Callable[[float], None]] = None,
 ) -> Dict[str, str]:
     """
     Encode input video to HLS ladder + poster + original MP4 copy.
@@ -145,7 +170,7 @@ def encode_to_hls(
             segment_pattern,
             playlist_path,
         ]
-        _run_ffmpeg(cmd)
+        _run_ffmpeg(cmd, on_time=on_time)
         bw = int(vbitrate.replace("k", "")) * 1000 + int(abitrate.replace("k", "")) * 1000
         variants_for_master.append((name, bw))
 

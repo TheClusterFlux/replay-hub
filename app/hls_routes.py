@@ -52,7 +52,9 @@ def get_public_config():
 
 @app.route("/api/videos/<video_id>/encoding-status", methods=["GET"])
 def encoding_status(video_id):
-    return jsonify(get_encoding_status(video_id)), 200
+    response = jsonify(get_encoding_status(video_id))
+    response.cache_control.no_store = True
+    return response
 
 
 def valid_video_id(value):
