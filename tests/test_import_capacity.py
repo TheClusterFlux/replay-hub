@@ -79,6 +79,20 @@ class ImportTests(unittest.TestCase):
         with patch("app.encoding_capacity.MAX_SECONDS", 1800), self.assertRaisesRegex(RequestEntityTooLarge, "30 minutes"):
             check(1920, 1080, duration=1801)
 
+    @unittest.skipIf("SERVER_UPLOAD_MAX_MIB" in os.environ, "Uses the default upload cap")
+    @patch("app.encoding_capacity.check_memory")
+    @patch("app.encoding_capacity.check_space")
+    @patch("app.storage.check_write_storage")
+    @patch("app.encoding_capacity.shutil.which", return_value="ffmpeg")
+    def test_default_server_size_boundary(self, which, storage, space, memory):
+        limit = 1024 * MIB
+        check_capacity(736 * MIB, ".")
+        check_capacity(limit, ".")
+        space.assert_called_with(".", 3 * limit)
+        with self.assertRaisesRegex(RequestEntityTooLarge, "1024 MiB"):
+            check_capacity(limit + 1, ".")
+        self.assertEqual(storage.call_count, 2)
+
     def test_disk_and_file_size_limits(self):
         with patch("app.encoding_capacity.shutil.disk_usage", return_value=SimpleNamespace(free=2*MIB)), \
              self.assertRaisesRegex(ServiceUnavailable, "disk space"):

@@ -11,7 +11,7 @@ from werkzeug.exceptions import BadRequest, RequestEntityTooLarge, ServiceUnavai
 
 MIB = 1024 * 1024
 CLIENT_LIMIT = int(os.getenv("BROWSER_ENCODING_MAX_MIB", "64")) * MIB
-SERVER_LIMIT = int(os.getenv("SERVER_UPLOAD_MAX_MIB", "512")) * MIB
+SERVER_LIMIT = int(os.getenv("SERVER_UPLOAD_MAX_MIB", "1024")) * MIB
 RESERVE = int(os.getenv("ENCODING_DISK_RESERVE_MIB", "512")) * MIB
 MAX_SECONDS = int(os.getenv("ENCODING_MAX_MINUTES", "30")) * 60
 MAX_INPUT_LONG_EDGE = 2560
